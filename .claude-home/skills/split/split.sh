@@ -29,7 +29,7 @@ if [[ "$dir" == tab ]]; then
   rex run -s "$REX_SESSION" -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
 else
   rex split -s "$REX_SESSION" ${REX_BLOCK:+-b "$REX_BLOCK"} --split="$dir" \
-    --label fork -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
+    -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
 fi
 where=$([[ $dir == tab ]] && echo "tab" || echo "pane ($dir)")
 echo "Forked session $sid into a new Rex $where${text:+ with message: $text}"

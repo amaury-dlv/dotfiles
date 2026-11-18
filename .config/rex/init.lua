@@ -14,7 +14,6 @@ end
 local function claude_block(ctx)
   return rex.layout.block{
     flavor = shell,
-    label = "claude",
     options = {
       -- An interactive zsh reads .zshrc, so claude gets its PATH and alias.
       command = { "zsh", "-ic", "claude" },
@@ -62,5 +61,5 @@ rex.action{
   end,
 }
 
-rex.bind("ctrl+shift+t", "claude_tab")
+rex.bind("ctrl+cmd+t", "claude_tab")
 rex.bind("ctrl+cmd+enter", "claude_pane")
