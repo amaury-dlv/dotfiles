@@ -7,7 +7,8 @@ set -euo pipefail
 sid="${1:-}"; shift || true
 [[ -z "$sid" ]] && sid="${CLAUDE_CODE_SESSION_ID:-}"
 [[ -z "$sid" ]] && { echo "split: no session id" >&2; exit 1; }
-[[ -z "${REX_SESSION:-}" ]] && { echo "split: not running inside Rex" >&2; exit 1; }
+session="${REX_SESSION:-${REX_BLOCK:-}}"
+[[ -z "$session" ]] && { echo "split: not running inside Rex" >&2; exit 1; }
 
 # Raw text: from args, or stdin (used by the skill so quotes etc. survive).
 if (( $# )); then text="$*"; elif [[ ! -t 0 ]]; then text="$(cat)"; else text=""; fi
@@ -26,9 +27,9 @@ cmd=(zsh -ic 'claude --resume "$@"' zsh "$sid" --fork-session)
 [[ -n "$text" ]] && cmd+=("$text")
 
 if [[ "$dir" == tab ]]; then
-  rex run -s "$REX_SESSION" -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
+  rex run -s "$session" -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
 else
-  rex split -s "$REX_SESSION" ${REX_BLOCK:+-b "$REX_BLOCK"} --split="$dir" \
+  rex split -s "$session" ${REX_BLOCK:+-b "$REX_BLOCK"} --split="$dir" \
     -c "$PWD" --shell=none -- "${cmd[@]}" >/dev/null
 fi
 where=$([[ $dir == tab ]] && echo "tab" || echo "pane ($dir)")
