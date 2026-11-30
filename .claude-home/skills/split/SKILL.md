@@ -1,8 +1,7 @@
 ---
 name: split
-description: Fork this conversation into an independent Claude session in a new Rex pane
+description: Fork this conversation into an independent Claude session in a new Rex pane (or tab), optionally with a first message for the fork. Use when the user asks to split/fork the session, or to hand a side task to a parallel session that keeps the full context.
 argument-hint: "[right|left|above|below|tab] [message for the fork]"
-disable-model-invocation: true
 allowed-tools: Bash(~/.claude/skills/split/split.sh:*)
 ---
 
