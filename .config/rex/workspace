@@ -1,0 +1,156 @@
+#!/bin/bash
+# Manages jj workspaces for the "workspace" action in init.lua.
+# Workspaces live in $WORKSPACE_ROOT/<project>/<name>, and only those are ever removed.
+#
+#   workspace projects           list jj repos in $WORKSPACE_PROJECTS: name<TAB>path
+#   workspace new REPO [NAME]    add a workspace on trunk(), named NAME or a random word pair, and print its path
+#   workspace submodules [DIR]   check out the workspace's git submodules
+#   workspace ls                 list workspaces: project<TAB>name<TAB>path<TAB>empty|changed<TAB>description
+#   workspace gc [DIR...]        remove workspaces whose @ is empty and undescribed,
+#                                except those containing one of the DIRs (in use)
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+root="${WORKSPACE_ROOT:-$HOME/w}"
+projects_dir="${WORKSPACE_PROJECTS:-$HOME/f}"
+
+die() { echo "workspace: $*" >&2; exit 1; }
+
+workspaces() {
+  local ws
+  for ws in "$root"/*/*/; do
+    [ -e "${ws}.jj/repo" ] && echo "${ws%/}"
+  done
+  return 0
+}
+
+# The repo a workspace belongs to. .jj/repo is a file holding the path of the
+# repo's .jj/repo directory, relative to the workspace's .jj directory.
+main_checkout() {
+  local target
+  target=$(cat "$1/.jj/repo")
+  (cd "$1/.jj" && cd "$(dirname "$target")/.." && pwd)
+}
+
+cmd_projects() {
+  local d
+  for d in "$projects_dir"/*/; do
+    # A secondary workspace has a .jj/repo file, not a directory.
+    [ -d "${d}.jj/repo" ] && printf '%s\t%s\n' "$(basename "$d")" "${d%/}"
+  done
+  return 0
+}
+
+adjectives=(amber bold brisk calm clever cosmic crisp dusty eager fading fierce gentle
+  golden hidden icy jolly keen lively lucky mellow misty noble quiet rapid rustic
+  shy silent silver sleepy snowy solar spicy steady stormy sunlit swift tidy vivid
+  wild windy witty young zesty)
+nouns=(badger birch brook canyon cedar cliff comet coral dune ember falcon fern fjord
+  glade grove harbor heron island lagoon lantern maple meadow mesa orchard otter
+  pebble pine prairie quartz raven reef ridge river sparrow summit thicket tundra
+  valley willow)
+
+random_name() {
+  echo "${adjectives[RANDOM % ${#adjectives[@]}]}-${nouns[RANDOM % ${#nouns[@]}]}"
+}
+
+cmd_new() {
+  local repo=${1:?repo}
+  local project name dest taken
+  project=$(basename "$repo")
+  taken=$(jj -R "$repo" --ignore-working-copy workspace list -T 'name ++ "\n"')
+  name=${2:-$(random_name)}
+  while [ -e "$root/$project/$name" ] || grep -qxF "$name" <<<"$taken"; do
+    [ -z "${2:-}" ] || die "workspace $name already exists"
+    name=$(random_name)
+  done
+  dest="$root/$project/$name"
+  mkdir -p "$root/$project"
+  # workspace add runs in the main checkout, and fails if another workspace's
+  # operation left it stale. Updating it keeps any unrecorded edits in a
+  # recovery commit.
+  local status
+  status=$(jj -R "$repo" status 2>&1 >/dev/null || true)
+  if grep -q 'working copy is stale' <<<"$status"; then
+    jj -R "$repo" workspace update-stale >&2
+  fi
+  jj -R "$repo" workspace add "$dest" --name "$name" -r 'trunk()' >&2
+  echo "$dest"
+}
+
+cmd_submodules() {
+  local ws=${1:-$PWD}
+  cd "$ws"
+  [ -f .gitmodules ] && [ -e .git ] || return 0
+  local main key sub name url sha
+  main=$(main_checkout "$ws")
+  git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read -r key sub; do
+    name=${key#submodule.}
+    name=${name%.path}
+    url=$(git config -f .gitmodules "submodule.$name.url")
+    sha=$(git ls-files -s -- "$sub" | awk '{ print $2 }')
+    echo "== $sub"
+    # Cloning from the main checkout's copy is much faster than the network,
+    # but it may not have the commit this revision pins.
+    if [ -e "$main/$sub/.git" ] &&
+       git -c "submodule.$name.url=$main/$sub" -c protocol.file.allow=always \
+         submodule update --init -- "$sub" 2>/dev/null; then
+      git -C "$sub" remote set-url origin "$url"
+    elif [ -e "$sub/.git" ]; then
+      # Cloned locally without the pinned commit: fetch only that commit.
+      git -C "$sub" remote set-url origin "$url"
+      git -C "$sub" fetch --no-tags origin "$sha"
+      git submodule update --no-fetch -- "$sub"
+    else
+      git submodule update --init -- "$sub"
+    fi
+  done
+}
+
+cmd_ls() {
+  local ws
+  workspaces | while read -r ws; do
+    jj -R "$ws" log -r @ --no-graph --ignore-working-copy -T \
+      'if(empty, "empty", "changed") ++ "\t" ++ description.first_line() ++ "\n"' 2>/dev/null |
+      while IFS=$'\t' read -r state desc; do
+        printf '%s\t%s\t%s\t%s\t%s\n' \
+          "$(basename "$(dirname "$ws")")" "$(basename "$ws")" "$ws" "$state" "$desc"
+      done
+  done
+}
+
+cmd_gc() {
+  local ws d removable cwds
+  # Without the in-use directories, an open session's workspace looks unused.
+  [ $# -gt 0 ] || die "gc needs the directories open sessions are in"
+  # As a second check, any process whose working directory is in a workspace
+  # keeps it, whatever the arguments say.
+  cwds=$(lsof -nP -w -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+  workspaces | while read -r ws; do
+    for d in "$@"; do
+      if [ "$d" = "$ws" ] || [[ "$d" == "$ws"/* ]]; then continue 2; fi
+    done
+    if grep -qxF "$ws" <<<"$cwds" || grep -qF "$ws/" <<<"$cwds"; then continue; fi
+    # Record edits jj hasn't seen yet. A stale working copy is updated first;
+    # jj keeps any edits it had in a recovery commit.
+    if ! jj -R "$ws" status >/dev/null 2>&1; then
+      jj -R "$ws" workspace update-stale >/dev/null 2>&1 || continue
+      jj -R "$ws" status >/dev/null 2>&1 || continue
+    fi
+    removable=$(jj -R "$ws" log -r @ --no-graph --ignore-working-copy -T \
+      'if(empty && description == "", "yes", "no")' 2>/dev/null) || continue
+    [ "$removable" = yes ] || continue
+    # Forgetting also removes the workspace's git worktree.
+    jj -R "$ws" workspace forget >/dev/null 2>&1 || continue
+    /bin/rm -rf -- "$ws"
+    rmdir "$(dirname "$ws")" 2>/dev/null || true
+    echo "removed $ws"
+  done
+}
+
+cmd=${1:-}
+shift || true
+case "$cmd" in
+  projects|new|submodules|ls|gc) "cmd_$cmd" "$@" ;;
+  *) die "usage: workspace projects|new REPO [NAME]|submodules [DIR]|ls|gc [DIR...]" ;;
+esac
