@@ -4,7 +4,6 @@ return {
   dependencies = {
     -- Automatically install LSPs and related tools to stdpath for Neovim
     { "mason-org/mason.nvim", opts = {} },
-    "mason-org/mason-lspconfig.nvim",
     "WhoIsSethDaniel/mason-tool-installer.nvim",
     { "j-hui/fidget.nvim", opts = {} }, -- Useful status updates for LSP.
     {
@@ -14,15 +13,9 @@ return {
     },
   },
   config = function()
-    -- LSP servers to install via Mason
-    local servers = {
-      cssls = {},
-      html = {},
-    }
-
-    -- Setup mason-tool-installer to auto-install servers
+    -- Install LSP servers via Mason (Mason package names)
     require('mason-tool-installer').setup({
-      ensure_installed = vim.tbl_keys(servers),
+      ensure_installed = { 'css-lsp', 'html-lsp' },
     })
 
     -- Disable semantic tokens globally
@@ -64,17 +57,6 @@ return {
     -- Get capabilities from blink.cmp
     local capabilities = vim.lsp.protocol.make_client_capabilities()
     capabilities = require('blink.cmp').get_lsp_capabilities(capabilities)
-
-    -- Setup mason-lspconfig to auto-configure servers
-    require('mason-lspconfig').setup({
-      handlers = {
-        function(server_name)
-          local server = servers[server_name] or {}
-          server.capabilities = vim.tbl_deep_extend('force', {}, capabilities, server.capabilities or {})
-          require('lspconfig')[server_name].setup(server)
-        end,
-      },
-    })
 
     -- Manually configure ty (not available via Mason)
     local configs = require('lspconfig.configs')
@@ -120,8 +102,6 @@ return {
       }),
     })
 
-    -- Enable sourcekit and clangd LSP
-    vim.lsp.enable('sourcekit')
-    vim.lsp.enable('clangd')
+    vim.lsp.enable({ 'cssls', 'html', 'sourcekit', 'clangd' })
   end,
 }
