@@ -16,15 +16,6 @@ return {
   config = function()
     -- LSP servers to install via Mason
     local servers = {
-      lua_ls = {
-        settings = {
-          Lua = {
-            diagnostics = { globals = { 'vim' } },
-            workspace = { checkThirdParty = false },
-            telemetry = { enable = false },
-          },
-        },
-      },
       cssls = {},
       html = {},
     }
