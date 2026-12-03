@@ -6,8 +6,8 @@
 #   workspace new REPO [NAME]    add a workspace on trunk(), named NAME or a random word pair, and print its path
 #   workspace submodules [DIR]   check out the workspace's git submodules
 #   workspace ls                 list workspaces: project<TAB>name<TAB>path<TAB>empty|changed<TAB>description
-#   workspace gc [DIR...]        remove workspaces whose @ is empty and undescribed,
-#                                except those containing one of the DIRs (in use)
+#   workspace gc DIR...          remove workspaces not in use: none of the DIRs, and no
+#                                process, is in them. Their @ commit stays in the repo.
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
@@ -120,26 +120,32 @@ cmd_ls() {
 }
 
 cmd_gc() {
-  local ws d removable cwds
+  local ws d out cwds real
   # Without the in-use directories, an open session's workspace looks unused.
   [ $# -gt 0 ] || die "gc needs the directories open sessions are in"
   # As a second check, any process whose working directory is in a workspace
   # keeps it, whatever the arguments say.
   cwds=$(lsof -nP -w -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
   workspaces | while read -r ws; do
+    real=$(cd "$ws" && pwd -P)
     for d in "$@"; do
-      if [ "$d" = "$ws" ] || [[ "$d" == "$ws"/* ]]; then continue 2; fi
+      if [ "$d" = "$ws" ] || [[ "$d" == "$ws"/* ]] ||
+         [ "$d" = "$real" ] || [[ "$d" == "$real"/* ]]; then continue 2; fi
     done
-    if grep -qxF "$ws" <<<"$cwds" || grep -qF "$ws/" <<<"$cwds"; then continue; fi
-    # Record edits jj hasn't seen yet. A stale working copy is updated first;
-    # jj keeps any edits it had in a recovery commit.
-    if ! jj -R "$ws" status >/dev/null 2>&1; then
+    # Processes report resolved paths, so also compare without symlinks.
+    for d in "$ws" "$real"; do
+      if grep -qxF "$d" <<<"$cwds" || grep -qF "$d/" <<<"$cwds"; then continue 2; fi
+    done
+    # Record edits jj hasn't seen yet, so they survive as the workspace's @
+    # commit, which stays in the repo after it's forgotten. A stale working
+    # copy is updated first; jj keeps any edits it had in a recovery commit.
+    if ! out=$(jj -R "$ws" status 2>&1); then
       jj -R "$ws" workspace update-stale >/dev/null 2>&1 || continue
-      jj -R "$ws" status >/dev/null 2>&1 || continue
+      out=$(jj -R "$ws" status 2>&1) || continue
     fi
-    removable=$(jj -R "$ws" log -r @ --no-graph --ignore-working-copy -T \
-      'if(empty && description == "", "yes", "no")' 2>/dev/null) || continue
-    [ "$removable" = yes ] || continue
+    # jj doesn't record new files over snapshot.max-new-file-size. Deleting
+    # the directory would lose them.
+    if grep -q 'Refused to snapshot' <<<"$out"; then continue; fi
     # Forgetting also removes the workspace's git worktree.
     jj -R "$ws" workspace forget >/dev/null 2>&1 || continue
     /bin/rm -rf -- "$ws"

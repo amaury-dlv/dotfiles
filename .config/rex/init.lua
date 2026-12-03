@@ -149,17 +149,6 @@ local function all_sessions()
   return out, complete
 end
 
--- The session and window a workspace is open in, if any.
-local function find_open(sessions, path)
-  for _, s in ipairs(sessions) do
-    for _, d in ipairs(s.dirs) do
-      if d.path == path or d.path:sub(1, #path + 1) == path .. "/" then
-        return s.id, d.window_id
-      end
-    end
-  end
-end
-
 -- Calls on a session other than the action's own need it attached.
 local function create_session(label)
   local s, err = rex.call("session.create", { label = label })
@@ -208,14 +197,13 @@ local function open_workspace_windows(session_id, path, init_submodules, submodu
   return claude.window_id
 end
 
--- Pick a workspace or a project to make a new one in. A workspace that's
--- already open is shown where it is. Otherwise it opens in a new tab in the
+-- Pick a project and make a new workspace in it, opened in a new tab in the
 -- current session, or in a new session named after it when where is "session".
-local function pick_workspace(ctx, where)
+local function new_workspace(ctx, where)
   local sessions, complete = all_sessions()
 
-  -- Remove workspaces with nothing in them, unless a session is using them.
-  -- Skip it if some session couldn't be read: it might be using one.
+  -- Remove workspaces nothing is using. Skip it if some session couldn't be
+  -- read: it might be using one.
   if complete then
     local gc = { "gc" }
     for _, s in ipairs(sessions) do
@@ -225,40 +213,18 @@ local function pick_workspace(ctx, where)
   end
 
   local items = {}
-  for _, w in ipairs(lines(workspace_cmd{ "ls" })) do
-    local project, name, path, state, desc = w[1], w[2], w[3], w[4], w[5]
-    local open = find_open(sessions, path) ~= nil
-    local detail = open and "open" or (state == "changed" and "changes" or nil)
-    items[#items + 1] = {
-      id = "ws\t" .. path, title = name, icon = "branch", detail = detail,
-      subtitle = project .. " · " .. (desc ~= "" and desc or "no description"),
-    }
-  end
   for _, p in ipairs(lines(workspace_cmd{ "projects" })) do
-    items[#items + 1] = { id = "new\t" .. p[2], title = "New " .. p[1] .. " workspace", icon = "plus" }
+    items[#items + 1] = { id = p[2], title = p[1], icon = "folder" }
   end
 
   local title = where == "session" and "Workspace in New Session" or "Workspace in New Tab"
-  local choice = rex.ui.pick{ title = title, placeholder = "Filter workspaces and projects", items = items }
-  if choice == nil then return end
-  local kind, path = choice:match("^(%a+)\t(.*)$")
+  local repo = rex.ui.pick{ title = title, placeholder = "Filter projects", items = items }
+  if repo == nil then return end
 
-  local session_id, window_id
-  local fresh = kind == "new"
-  if fresh then
-    path = workspace_cmd({ "new", path }):gsub("%s+$", "")
-  else
-    session_id, window_id = find_open(sessions, path)
-  end
-  if session_id == nil then
-    if where == "session" then
-      session_id = create_session(path:match("([^/]+)$"))
-    else
-      session_id = ctx.session_id
-    end
-    window_id = open_workspace_windows(session_id, path, fresh, where == "session")
-  end
-
+  local path = workspace_cmd({ "new", repo }):gsub("%s+$", "")
+  local session_id = ctx.session_id
+  if where == "session" then session_id = create_session(path:match("([^/]+)$")) end
+  local window_id = open_workspace_windows(session_id, path, true, where == "session")
   rex.client.queue("session.select", { session_id = session_id, window_id = window_id })
 end
 
@@ -267,7 +233,7 @@ rex.action{
   title = "Workspace in New Tab…",
   category = "Workspaces",
   keywords = "jj workspace project new",
-  run = function(ctx, args) pick_workspace(ctx, "tab") end,
+  run = function(ctx, args) new_workspace(ctx, "tab") end,
 }
 
 rex.action{
@@ -275,7 +241,7 @@ rex.action{
   title = "Workspace in New Session…",
   category = "Workspaces",
   keywords = "jj workspace project new",
-  run = function(ctx, args) pick_workspace(ctx, "session") end,
+  run = function(ctx, args) new_workspace(ctx, "session") end,
 }
 
 rex.bind("ctrl+cmd+t", "claude_tab")
