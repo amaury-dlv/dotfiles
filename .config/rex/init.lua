@@ -172,8 +172,9 @@ local function open_workspace_windows(session_id, path, init_submodules, submodu
   }
   if err ~= nil then error(err, 0) end
   local gitmodules = io.open(path .. "/.gitmodules")
-  if init_submodules and gitmodules then
-    gitmodules:close()
+  local has_submodules = gitmodules ~= nil and gitmodules:read(1) ~= nil
+  if gitmodules then gitmodules:close() end
+  if init_submodules and has_submodules then
     local script = shell_quote(workspace_script) .. " submodules " .. shell_quote(path) ..
       ' || { echo; echo "Submodule checkout failed. Press Return to close."; read -r _; }'
     local layout = rex.layout.block{
